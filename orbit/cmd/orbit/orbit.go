@@ -125,6 +125,11 @@ func main() {
 			EnvVars: []string{"ORBIT_FLEET_DESKTOP_ALTERNATIVE_BROWSER_HOST"},
 		},
 		&cli.StringFlag{
+			Name:    "proxy-url",
+			Usage:   "URL of the HTTP or HTTPS proxy that Orbit and Fleet Desktop use to reach the Fleet server and the update server",
+			EnvVars: []string{"ORBIT_PROXY_URL"},
+		},
+		&cli.StringFlag{
 			Name:    "update-url",
 			Usage:   "URL for update server",
 			Value:   update.DefaultURL,
@@ -551,6 +556,23 @@ func tryReadEnrollSecretFromKeystore(currentSecret string, ks enrollSecretKeysto
 	return nil
 }
 
+// Validate proxy-url, then set the standard proxy environment variables so all HTTP clients use the proxy.
+func setProxyEnvironment(proxyURL string) error {
+	u, err := url.Parse(proxyURL)
+	if err != nil {
+		return errors.New("proxy-url is not a valid URL")
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("proxy-url must match the format http[s]://server.example.com[:port]")
+	}
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY"} {
+		if err := os.Setenv(name, proxyURL); err != nil {
+			return fmt.Errorf("set envvar %s to %s: %w", name, proxyURL, err)
+		}
+	}
+	return nil
+}
+
 // orbitAction is a named function so that NilAway can analyze it for nil-safety.
 func orbitAction(c *cli.Context) error {
 	if c.Bool("version") {
@@ -598,6 +620,12 @@ func orbitAction(c *cli.Context) error {
 
 	if c.Bool("debug") {
 		zerolog.SetGlobalLevel(zerolog.DebugLevel)
+	}
+
+	if proxyURL := c.String("proxy-url"); proxyURL != "" {
+		if err := setProxyEnvironment(proxyURL); err != nil {
+			return err
+		}
 	}
 
 	// Override flags with values retrieved from Fleet.
@@ -1869,6 +1897,7 @@ func orbitAction(c *cli.Context) error {
 			c.String("fleet-desktop-alternative-browser-host"),
 			opt.RootDirectory,
 			c.String("root-dir"),
+			c.String("proxy-url"),
 		)
 		go func() {
 			for {
@@ -2381,6 +2410,8 @@ type desktopRunner struct {
 	// fleetAlternativeBrowserHost is an alternative host:port to use for
 	// the browser URLs in Fleet Desktop.
 	fleetAlternativeBrowserHost string
+	// proxyURL is the proxy Fleet Desktop uses to reach the Fleet server.
+	proxyURL string
 	// interruptCh is closed when interrupt is triggered.
 	interruptCh chan struct{} //
 	// executeDoneCh is closed when execute returns.
@@ -2399,6 +2430,7 @@ func newDesktopRunner(
 	fleetAlternativeBrowserHost string,
 	updateRoot string,
 	rootDir string,
+	proxyURL string,
 ) *desktopRunner {
 	return &desktopRunner{
 		desktopPath:                 desktopPath,
@@ -2411,6 +2443,7 @@ func newDesktopRunner(
 		fleetClientKeyPath:          fleetClientKeyPath,
 		rootDir:                     rootDir,
 		fleetAlternativeBrowserHost: fleetAlternativeBrowserHost,
+		proxyURL:                    proxyURL,
 		interruptCh:                 make(chan struct{}),
 		executeDoneCh:               make(chan struct{}),
 		errorNotifyCh:               make(chan string),
@@ -2451,6 +2484,12 @@ func (d *desktopRunner) Execute() error {
 		execuser.WithEnv("FLEET_DESKTOP_TUF_UPDATE_ROOT", d.updateRoot),
 	}
 
+	if d.proxyURL != "" {
+		baseOpts = append(baseOpts,
+			execuser.WithEnv("HTTP_PROXY", d.proxyURL),
+			execuser.WithEnv("HTTPS_PROXY", d.proxyURL),
+		)
+	}
 	if d.fleetRootCA != "" {
 		baseOpts = append(baseOpts, execuser.WithEnv("FLEET_DESKTOP_FLEET_ROOT_CA", d.fleetRootCA))
 	}

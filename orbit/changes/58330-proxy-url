@@ -1,0 +1,1 @@
+- Added the `--proxy-url` flag (`ORBIT_PROXY_URL`) to fleetd. fleetd uses it as the HTTP and HTTPS proxy for its connections to Fleet and the update server, and passes it to Fleet Desktop.
