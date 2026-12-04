@@ -522,3 +522,18 @@ func TestProcessSetupExperience(t *testing.T) {
 		})
 	}
 }
+
+func TestSetProxyEnvironment(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "")
+	t.Setenv("HTTPS_PROXY", "")
+
+	for _, valid := range []string{"http://proxy.example.com:8080", "https://proxy.example.com:3128", "http://proxy.example.com"} {
+		require.NoError(t, setProxyEnvironment(valid))
+		assert.Equal(t, valid, os.Getenv("HTTP_PROXY"))
+		assert.Equal(t, valid, os.Getenv("HTTPS_PROXY"))
+	}
+
+	for _, invalid := range []string{"proxy.example.com:8080", "ftp://proxy.example.com", "http://", "://bad"} {
+		require.Error(t, setProxyEnvironment(invalid), invalid)
+	}
+}
